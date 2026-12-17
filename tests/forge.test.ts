@@ -292,3 +292,13 @@ test("a merge request URL without /-/ (glab on some self-managed GitLab) reads a
   assert.equal(prOfUrl("https://gitlab.acme.dev/app/merge_requests/5"), null, "a project needs a namespace");
   assert.equal(prUrl("gitlab.acme.dev/platform/tools/app", 12), "https://gitlab.acme.dev/platform/tools/app/-/merge_requests/12");
 });
+
+import { prOfUrl as prOfUrlGitea, prUrl as prUrlGitea } from "../shared/forge";
+test("gitea host: /pulls/N is a PR on the GitLab path", () => {
+  process.env.FOLLOW_UP_GITEA_HOSTS = "gitea.example.org";
+  try {
+    assert.deepEqual(prOfUrlGitea("https://gitea.example.org/p/app/pulls/7"), { repo: "gitea.example.org/p/app", number: 7, forge: "gitlab" });
+    assert.equal(prUrlGitea("gitea.example.org/p/app", 7), "https://gitea.example.org/p/app/pulls/7");
+    assert.equal(prOfUrlGitea("https://other.example.org/p/app/pulls/7"), null);
+  } finally { delete process.env.FOLLOW_UP_GITEA_HOSTS; }
+});

@@ -161,7 +161,9 @@ export function repoUrl(repo: string): string {
   return `https://github.com/${repo}`;
 }
 /** A PR's web page: GitHub's `/pull/N`, GitLab's `/-/merge_requests/N`. */
-export const prUrl = (repo: string, number: number | string) => forgeOf(repo) === "gitlab" ? `${repoUrl(repo)}/-/merge_requests/${number}` : `${repoUrl(repo)}/pull/${number}`;
+/** Hosts that are Gitea (FOLLOW_UP_GITEA_HOSTS, comma separated): their PRs ride the GitLab path through scripts/glab-gitea, but live at `/pulls/N`. */
+export const isGiteaHost = (host: string) => (typeof process !== "undefined" ? process.env.FOLLOW_UP_GITEA_HOSTS ?? "" : "").toLowerCase().split(",").map(h => h.trim()).includes(host.toLowerCase());
+export const prUrl = (repo: string, number: number | string) => forgeOf(repo) === "gitlab" ? `${repoUrl(repo)}/${isGiteaHost(gitlabParts(repo).host) ? "pulls" : "-/merge_requests"}/${number}` : `${repoUrl(repo)}/pull/${number}`;
 /** A key's web page, or null when it isn't a key. */
 export function prKeyUrl(key: string): string | null {
   const k = parsePrKey(key);
@@ -183,7 +185,8 @@ export function prOfUrl(url: string): { repo: string; number: number; forge: For
   if (gh) return { repo: `${gh[1]}/${gh[2]}`, number: Number(gh[3]), forge: "github" };
   // GitLab's `/-/merge_requests/N`, or the legacy `/merge_requests/N` glab prints on some self-managed GitLab: one key.
   const gl = new RegExp(`^/((?:${SEG}/){1,20}${SEG})/-/merge_requests/(\\d+)`).exec(u.pathname)
-    ?? new RegExp(`^/((?:${SEG}/){1,20}${SEG})/merge_requests/(\\d+)`).exec(u.pathname);
+    ?? new RegExp(`^/((?:${SEG}/){1,20}${SEG})/merge_requests/(\\d+)`).exec(u.pathname)
+    ?? (isGiteaHost(u.host) ? new RegExp(`^/(${SEG}/${SEG})/pulls/(\\d+)`).exec(u.pathname) : null);
   if (gl && gl[1].split("/").at(-1) === "-") return null;
   const repo = gl ? `${u.host.toLowerCase()}/${gl[1]}` : null;
   if (gl && repo && isRepo(repo) && forgeOf(repo) === "gitlab") return { repo, number: Number(gl[2]), forge: "gitlab" };

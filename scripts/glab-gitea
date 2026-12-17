@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""A `glab` stand-in that talks to Gitea. Follow-up's GitLab path shells out to `glab api ...` and `glab mr update ...`;
+this answers the same calls from Gitea's REST API, reshaped into GitLab's JSON, so Gitea PRs follow the GitLab path.
+
+Install as `glab` on PATH (or point FOLLOW_UP_GLAB_BIN at it). Token per host, https only:
+GITEA_TOKEN_<HOST> (gitea.example.com:3000 -> GITEA_TOKEN_GITEA_EXAMPLE_COM_3000). localhost may use http.
+Not covered (404 "not supported on Gitea"): draft notes (line-comment review submit) and uploads.
+"""
+import json, os, re, sys, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+
+def die(status, msg):
+    sys.stderr.write(f"glab: HTTP {status}: {msg}\n")
+    sys.exit(1)
+
+
+def token_env(host):
+    return "GITEA_TOKEN_" + re.sub(r"[^A-Z0-9]+", "_", host.upper())
+
+
+class Gitea:
+    def __init__(self, host):
+        self.host = host
+        self.token = os.environ.get(token_env(host))
+        local = host.split(":")[0] in ("localhost", "127.0.0.1")
+        self.base = f"{'http' if local else 'https'}://{host}/api/v1"
+
+    def call(self, method, path, body=None, query=None):
+        if not self.token:
+            die(401, f"no {token_env(self.host)} set")
+        url = self.base + path + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
+        req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode())
+        req.add_header("Authorization", "token " + self.token)
+        req.add_header("Accept", "application/json")
+        if body is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                raw = r.read()
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as e:
+            msg = ""
+            try:
+                msg = json.loads(e.read()).get("message", "")
+            except Exception:
+                pass
+            die(e.code, msg or e.reason)
+        except urllib.error.URLError as e:
+            sys.stderr.write(f"glab: {e.reason}\n")
+            sys.exit(1)
+
+    def pages(self, path, query=None):
+        out, page = [], 1
+        while page <= 10:
+            got = self.call("GET", path, query={**(query or {}), "limit": 50, "page": page})
+            out += got
+            if len(got) < 50:
+                break
+            page += 1
+        return out
+
+
+STATUS = {"success": "success", "warning": "success", "failure": "failed", "error": "failed", "pending": "pending"}
+
+
+def user(u):
+    return {"username": (u or {}).get("login", ""), "name": (u or {}).get("full_name") or (u or {}).get("login", "")}
+
+
+def combined(g, repo, sha):
+    st = g.call("GET", f"/repos/{repo}/commits/{sha}/status")
+    return st.get("state"), st.get("statuses") or []
+
+
+def mr_shape(g, repo, pr, deep=True):
+    """A Gitea pull request as a GitLab merge request."""
+    state = "merged" if pr.get("merged") else "closed" if pr.get("state") == "closed" else "opened"
+    sha = (pr.get("head") or {}).get("sha", "")
+    mergeable = pr.get("mergeable")
+    detailed = "mergeable" if mergeable else "conflict" if mergeable is False else "checking"
+    mr = {
+        "iid": pr["number"], "id": pr["id"], "title": pr.get("title", ""), "description": pr.get("body", ""),
+        "web_url": pr.get("html_url", ""), "state": state, "sha": sha,
+        "target_branch": (pr.get("base") or {}).get("ref", ""), "source_branch": (pr.get("head") or {}).get("ref", ""),
+        "draft": bool(pr.get("draft")) or bool(re.match(r"^\s*(WIP|\[WIP\])\s*:?", pr.get("title", ""), re.I)),
+        "has_conflicts": mergeable is False, "merge_status": "can_be_merged" if mergeable else "cannot_be_merged",
+        "detailed_merge_status": detailed, "author": user(pr.get("user")),
+        "reviewers": [user(u) for u in pr.get("requested_reviewers") or []], "assignees": [user(u) for u in pr.get("assignees") or []],
+        "labels": [l.get("name", "") for l in pr.get("labels") or []],
+        "merged_at": pr.get("merged_at"), "closed_at": pr.get("closed_at"), "updated_at": pr.get("updated_at"),
+        "created_at": pr.get("created_at"), "merge_commit_sha": pr.get("merge_commit_sha"),
+        "user_notes_count": pr.get("comments", 0), "references": {"full": f"{repo}!{pr['number']}"},
+        "blocking_discussions_resolved": True,
+    }
+    if deep and sha and state == "opened":
+        s, _ = combined(g, repo, sha)
+        if s:
+            mr["head_pipeline"] = {"id": sha, "sha": sha, "status": {"success": "success", "failure": "failed", "error": "failed", "pending": "running"}.get(s, "running")}
+        if any(r["state"] == "REQUEST_CHANGES" for r in latest_reviews(g, repo, pr["number"]).values()):
+            mr["detailed_merge_status"] = "requested_changes"
+    return mr
+
+
+def latest_reviews(g, repo, n):
+    """The newest non-comment, non-dismissed review per user."""
+    out = {}
+    for r in g.pages(f"/repos/{repo}/pulls/{n}/reviews"):
+        if r.get("dismissed") or r.get("state") in ("COMMENT", "PENDING"):
+            continue
+        out[(r.get("user") or {}).get("login", "")] = r
+    return out
+
+
+def approvals(g, repo, n):
+    rev = latest_reviews(g, repo, n)
+    by = [{"user": {"username": u}} for u, r in rev.items() if r["state"] == "APPROVED"]
+    prot = None
+    return {"approved": bool(by), "approved_by": by, "approvals_left": 0 if by or prot is None else 1}
+
+
+def discussions(g, repo, n):
+    out = []
+    for r in g.pages(f"/repos/{repo}/pulls/{n}/reviews"):
+        for c in g.pages(f"/repos/{repo}/pulls/{n}/reviews/{r['id']}/comments"):
+            resolved = bool(c.get("resolver"))
+            out.append({"id": str(c["id"]), "notes": [{"resolvable": True, "resolved": resolved, "system": False,
+                                                          "author": user(c.get("user")), "created_at": c.get("created_at"), "updated_at": c.get("updated_at")}]})
+    return out
+
+
+def jobs(g, repo, sha):
+    _, sts = combined(g, repo, sha)
+    return [{"id": s.get("id"), "name": s.get("context") or str(s.get("id")), "status": STATUS.get(s.get("status"), "pending"), "allow_failure": False} for s in sts]
+
+
+def search(g, query):
+    """GitLab's merge_requests list, from Gitea's issue search."""
+    q = urllib.parse.parse_qs(query)
+    one = lambda k: (q.get(k) or [""])[0]
+    p = {"type": "pulls", "state": "open"}
+    if one("state") == "merged":
+        p["state"] = "closed"
+    if one("author_username"):
+        p["created"] = "true"
+    if one("reviewer_username"):
+        p["review_requested"] = "true"
+    if one("assignee_username"):
+        p["assigned"] = "true"
+    if q.get("approved_by_usernames[]"):
+        p["reviewed"] = "true"
+    items = g.pages("/repos/issues/search", p)
+    if one("state") == "merged":
+        items = [i for i in items if (i.get("pull_request") or {}).get("merged")]
+
+    def full(i):
+        repo = i["repository"]["full_name"]
+        try:
+            pr = g.call("GET", f"/repos/{repo}/pulls/{i['number']}")
+            return {**mr_shape(g, repo, pr, deep=False), "web_url": i.get("html_url") or pr.get("html_url", "")}
+        except SystemExit:
+            return None
+    with ThreadPoolExecutor(4) as ex:
+        return [m for m in ex.map(full, items[:50]) if m]
+
+
+def handle(g, method, path, fields, raw_input):
+    path = path.lstrip("/")
+    route, _, query = path.partition("?")
+    if route == "user":
+        return user(g.call("GET", "/user")) | {}
+    if route == "merge_requests":
+        return search(g, query)
+    m = re.match(r"^projects/([^/]+)(/.*)?$", route)
+    if not m:
+        die(404, f"not supported on Gitea: {route}")
+    repo, rest = urllib.parse.unquote(m.group(1)), m.group(2) or ""
+    if rest == "":
+        r = g.call("GET", f"/repos/{repo}")
+        perm = r.get("permissions") or {}
+        level = 50 if perm.get("admin") else 30 if perm.get("push") else 20
+        return {"default_branch": r.get("default_branch"), "permissions": {"project_access": {"access_level": level}}}
+    pm = re.match(r"^/pipelines/([0-9a-f]+)/jobs$", rest)
+    if pm:
+        return paged(jobs(g, repo, pm.group(1)), query)
+    mm = re.match(r"^/merge_requests/(\d+)(/.*)?$", rest)
+    if not mm:
+        die(404, f"not supported on Gitea: {route}")
+    n, sub = int(mm.group(1)), mm.group(2) or ""
+    if sub == "" and method == "GET":
+        return mr_shape(g, repo, g.call("GET", f"/repos/{repo}/pulls/{n}"))
+    if sub == "/approvals":
+        return approvals(g, repo, n)
+    if sub == "/discussions":
+        return paged(discussions(g, repo, n), query)
+    if sub == "/merge" and method == "PUT":
+        body = {"Do": "squash" if fields.get("squash") == "true" else "merge", "head_commit_id": fields.get("sha", "")}
+        if fields.get("auto_merge") == "true":
+            body["merge_when_checks_succeed"] = True
+        g.call("POST", f"/repos/{repo}/pulls/{n}/merge", body)
+        return {}
+    if sub == "/cancel_merge_when_pipeline_succeeds":
+        g.call("DELETE", f"/repos/{repo}/pulls/{n}/merge")
+        return {}
+    if sub == "/approve":
+        g.call("POST", f"/repos/{repo}/pulls/{n}/reviews", {"event": "APPROVED", "commit_id": fields.get("sha", "")})
+        return {}
+    if sub == "/unapprove":
+        me = g.call("GET", "/user")["login"]
+        mine = latest_reviews(g, repo, n).get(me)
+        if mine and mine["state"] == "APPROVED":
+            g.call("POST", f"/repos/{repo}/pulls/{n}/reviews/{mine['id']}/dismissals", {"message": "approval withdrawn"})
+        return {}
+    die(404, f"not supported on Gitea: {route}")
+
+
+def paged(items, query):
+    q = urllib.parse.parse_qs(query)
+    per, page = int((q.get("per_page") or ["100"])[0]), int((q.get("page") or ["1"])[0])
+    return items[(page - 1) * per: page * per]
+
+
+def main(argv):
+    if not argv:
+        die(400, "usage")
+    if argv[0] == "auth":
+        host = argv[argv.index("--hostname") + 1] if "--hostname" in argv else os.environ.get("GITLAB_HOST")
+        ok = any(k.startswith("GITEA_TOKEN_") for k in os.environ) if not host else bool(os.environ.get(token_env(host)))
+        sys.exit(0 if ok else 1)
+    host = os.environ.get("GITLAB_HOST", "")
+    method, fields, raw_input, include, path, i = "GET", {}, None, False, None, 1
+    if argv[0] == "api":
+        while i < len(argv):
+            a = argv[i]
+            if a == "-i": include = True
+            elif a == "--hostname": host = argv[i + 1]; i += 1
+            elif a == "--method": method = argv[i + 1]; i += 1
+            elif a in ("-f", "-F"):
+                k, _, v = argv[i + 1].partition("="); fields[k] = v; i += 1
+            elif a in ("--input", "--form"): die(404, "not supported on Gitea: draft notes and uploads")
+            else: path = a
+            i += 1
+        g = Gitea(host)
+        out = handle(g, method, path, fields, raw_input)
+        sys.stdout.write(("HTTP/1.1 200 OK\r\n\r\n" if include else "") + json.dumps(out))
+        return
+    if argv[:2] == ["mr", "update"]:
+        n = int(argv[2]); repo_url = argv[argv.index("--repo") + 1]
+        u = urllib.parse.urlparse(repo_url); g = Gitea(u.netloc); repo = u.path.strip("/")
+        if "--target-branch" in argv:
+            g.call("PATCH", f"/repos/{repo}/pulls/{n}", {"base": argv[argv.index("--target-branch") + 1]})
+        add = [argv[j + 1][1:] for j, a in enumerate(argv) if a == "--reviewer" and argv[j + 1].startswith("+")]
+        rem = [argv[j + 1][1:] for j, a in enumerate(argv) if a == "--reviewer" and argv[j + 1].startswith("-")]
+        if add: g.call("POST", f"/repos/{repo}/pulls/{n}/requested_reviewers", {"reviewers": add})
+        if rem: g.call("DELETE", f"/repos/{repo}/pulls/{n}/requested_reviewers", {"reviewers": rem})
+        return
+    die(404, f"not supported on Gitea: {' '.join(argv[:2])}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
