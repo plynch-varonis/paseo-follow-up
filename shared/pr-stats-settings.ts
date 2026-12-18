@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PERIODS } from "./pr-stats";
-import { GITHUB_REPO, githubRepoSchema } from "./forge";
+import { GITHUB_REPO, repoSchema } from "./forge";
 import { lazySchema } from "./lazy-schema";
 
 /**
@@ -14,7 +14,8 @@ export const STATS_TEAM_MAX = 200;
 export const STATS_IGNORE_MAX = 100;
 /** A week's days in a working-hours schedule. */
 export const SCHEDULE_DAYS_MAX = 7;
-export const statsRepoName = lazySchema(() => z.string().trim().pipe(githubRepoSchema()));
+/** GitHub or Gitea; the server refuses a real GitLab (only it knows which hosts are Gitea). */
+export const statsRepoName = lazySchema(() => z.string().trim().pipe(repoSchema));
 const login = lazySchema(() => z.string().trim().min(1).max(100).regex(/^[\w.[\]-]+$/, "A GitHub login"));
 /** An ignore pattern: a login, `*` matching anything (`renovate*`). */
 const pattern = lazySchema(() => z.string().trim().min(1).max(100).regex(/^[\w.[\]*-]+$/, "A login, with * as a wildcard"));

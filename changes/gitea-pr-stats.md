@@ -1,0 +1,2 @@
+- Gitea pull requests now show their files, diffs, checks and review threads in Follow-up, where you can reply, resolve and send reviews.
+- Reviewer suggestions and PR statistics teams work on Gitea, and Gitea pull requests are no longer called merge requests.

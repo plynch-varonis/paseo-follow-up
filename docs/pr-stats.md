@@ -18,6 +18,7 @@ agents read and change the same through `pr_stats`, `pr_stats_settings` and `set
 | `client/pr-stats-settings.tsx` | Settings → Pull requests → PR statistics and the opt-in sheet. |
 | `shared/pr-stats-page.ts` | The page's words and orders: the columns, sorting, the median cell ("-" below 3), the period's range, the sync line, a row's summary. |
 | `client/pr-stats.tsx` | The page (`StatsPage`): the leaderboard, the pickers, the person drill-down and every state. |
+| `server/gitea-stats.ts` | The same reads answered from a Gitea (below). |
 | `server/pr-stats-gate.ts` | `StatsGate`: the one gate every stats request passes, and the rolling-hour ledger of what stats spent. |
 | `server/pr-stats-store.ts` | `StatsStore`: one file per repository, loaded only for a read (an LRU of two, dropped after five minutes), saved through `WriteBehind`. |
 | `server/pr-stats-sync.ts` | `StatsSync`: the incremental and backfill walks, page halving, review follow-ups and retention. |
@@ -139,6 +140,14 @@ Two walks share one file per repository:
 GitHub's cursors on `UPDATED_AT` carry the sort key, so a PR updated during a walk jumps to the front, where the next
 incremental pass reads it, and nothing else shifts. Each run drops records older than the window; past
 `STATS_RECORDS_MAX` (25,000) the oldest go first and `cappedTo` says to which date.
+
+## Gitea
+
+A repository on a host in `FOLLOW_UP_GITEA_HOSTS` (key `host/owner/name`) has statistics too. `server/gitea-stats.ts`
+answers the two reads above (the estimate's count and the page query) from Gitea's REST API in GitHub's shape, with
+`GITEA_TOKEN_<HOST>`; it needs no GitHub sign-in and charges no points. A draft is a `WIP:` title. The team filter's
+`org/slug` is a Gitea organization's team. No bot type, so service accounts go on the ignore list. A real GitLab is
+refused.
 
 ## The budget gate
 

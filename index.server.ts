@@ -90,6 +90,7 @@ import { nextMessageInfo } from "./shared/task-rows";
 import { sendingOf } from "./shared/sending";
 import { Github } from "./server/github";
 import { PrStats } from "./server/pr-stats";
+import { withGiteaStats } from "./server/gitea-stats";
 import { FleetStore } from "./server/fleet";
 import { HostsSeenStore } from "./server/hosts-seen";
 import { SettingsSync, agentsAdapter, dispatchAdapter, documentAdapter, followAdapter, mapStoreAdapter, updatesAdapter } from "./server/settings-sync";
@@ -245,7 +246,7 @@ import { ImageStore, readAttachmentImage } from "./server/image-store";
 import type { ImageRef, ImageUpload } from "./shared/images";
 import { imageSupport, trustHarnessImageProviders } from "./server/image-support";
 import { TRIAGE_DEFAULTS, triageSettingsOf } from "./shared/issue-triage";
-import { forgeOf, gitlabParts, prOfUrl, repoOfKey, prKeyOf, refOf } from "./shared/forge";
+import { forgeOf, gitlabParts, prOfUrl, repoOfKey, prKeyOf, refOf, giteaHosts, isGiteaRepo } from "./shared/forge";
 
 /** Agent calls that only the main agent makes: one of these from a successor means the handover is in use. */
 const MAIN_WORK = new Set(["follow.sync", "follow.register-pr", "follow.obligation", "follow.done", "follow.acknowledge", "follow.exclude-stack", "follow.ask-question", "follow.record-answer", "follow.withdraw-question", "follow.needs-you"]);
@@ -480,7 +481,7 @@ export default function contribute(server: PluginServerContext) {
   const listCache = new ListCache();
   engine.paused = () => !governor.allowsBackground();
   // PR statistics (docs/pr-stats.md): every request through the stats gate, which reads and feeds the PR poller's budget.
-  const prStats = new PrStats({ directory, api: githubApi(), githubOff: () => github.off(), onRun: r => r.ok ? jobRuns().ok("pr-stats") : jobRuns().fail("pr-stats", r.error), clientTimeZone: () => clientTimeZone, graphite: repo => prWorkflow.cachedWorkflow(repo) === "graphite",
+  const prStats = new PrStats({ directory, api: withGiteaStats(githubApi()), githubOff: () => github.off(), onRun: r => r.ok ? jobRuns().ok("pr-stats") : jobRuns().fail("pr-stats", r.error), clientTimeZone: () => clientTimeZone, graphite: repo => prWorkflow.cachedWorkflow(repo) === "graphite",
     gate: { budget: owner => github.budget(owner), noteRateLimit: (owner, rate) => github.noteRateLimit(owner, rate), noteLimited: (owner, at) => github.noteLimited(owner, at), allowsBackground: () => governor.allowsBackground() } });
   engine.autoSendsHeld = () => onboarding.holdsAutoSends();
   const archive = batchArchive(directory);
@@ -2111,7 +2112,8 @@ export default function contribute(server: PluginServerContext) {
   });
   handle(rpc.reviewerSettingsRpc, async () => { await requireReady(); return reviewerSettings(); });
   handle(rpc.saveReviewersRpc, async ({ repo, reviewers }) => { await requireReady(); await reviewerStore.save(repo, reviewers); return reviewerSettings(); });
-  handle(rpc.reviewerSuggestionsRpc, async ({ repo }) => { const off = githubOffNow(); if (off) return { suggestions: [], error: `${githubOffText(off, "Suggesting reviewers")} Until then, type a login or org/team.` }; await requireReady(); return reviewerSuggestions.suggest(repo); });
+  handle(rpc.forgeHostsRpc, async () => ({ gitea: giteaHosts() }));
+  handle(rpc.reviewerSuggestionsRpc, async ({ repo }) => { const off = isGiteaRepo(repo) ? null : githubOffNow(); if (off) return { suggestions: [], error: `${githubOffText(off, "Suggesting reviewers")} Until then, type a login or org/team.` }; await requireReady(); return reviewerSuggestions.suggest(repo); });
 
   const priorityStore = new PriorityStore(directory);
   // Paseo's workspace descriptors for the Overseer (name, project, branch), from the shared directory.

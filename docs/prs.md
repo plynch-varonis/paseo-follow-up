@@ -1118,3 +1118,13 @@ Tests: `tests/send-to-paseo-setup.test.ts`.
 
 Tests: `tests/pr-actions.test.ts`, `tests/pr-scale.test.ts`, `tests/pr-owner.test.ts`, `tests/github.test.ts`, `tests/graphite.test.ts`,
 `tests/reviewers.test.ts`, `tests/reviewer-config.test.ts`, `tests/deployments.test.ts`.
+
+## Gitea
+
+A repository on a host in `FOLLOW_UP_GITEA_HOSTS` is keyed, listed and merged like a GitLab project
+(`scripts/glab-gitea`), and worded as Gitea's (`#7`, "pull request"; the client learns the hosts from
+`follow.forge-hosts`). What needs more than the GitLab shape is read from Gitea's REST API (`server/gitea-client.ts`,
+`server/gitea-pr.ts`): the pane's files, patches (from the PR's `.diff`), checks and review threads; reply, resolve and
+unresolve; a review on the description, sent as one Gitea review pinned to the head; and reviewer suggestions (users
+only). A thread is the comments on one line of one file. A box drawn on an image goes as the image and words, not drawn
+into an upload.

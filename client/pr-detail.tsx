@@ -16,7 +16,7 @@ import { RichText } from "./rich-text";
 import { PrImagesContext } from "./text-image";
 import { Raisable } from "./raise-over";
 import { ReviewBodyView, ReviewDescription } from "./pr-review";
-import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
+import { changeNoun, forgeOf, parsePrKey, refOf, isGiteaRepo } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
 import { Field } from "./field";
@@ -73,7 +73,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
   const [w, setW] = useState(initialWidth);
   const wide = !compact && w >= WIDE_DETAIL;
-  const github = forgeOf(s.repo) === "github";
+  const github = forgeOf(s.repo) === "github" || isGiteaRepo(s.repo);
   // Reviews on the description work on both forges (invariants 384, 410); Conversation and Files are GitHub's for now.
   const reviewable = github || forgeOf(s.repo) === "gitlab";
   // Invariant 443: every image in the PR's words draws from what the daemon read, fitted to the column.

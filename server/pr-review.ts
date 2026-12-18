@@ -14,7 +14,8 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { WriteBehind } from "./write-behind";
 import { actorBy, type Actor } from "../shared/actor";
-import { forgeOf, parsePrKey, isGithubRepo, prRef } from "../shared/forge";
+import { forgeOf, parsePrKey, isGiteaRepo, isGithubRepo, prRef } from "../shared/forge";
+import { giteaPr, giteaSubmit } from "./gitea-pr";
 import { REPLY_MAX } from "../shared/pr-inbox";
 import {
   GITHUB_EVENT, REVIEW_COMMENTS_MAX, QUOTE_MAX, areaWords, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftsFileSchema, reviewRefusal, reviewView, fold,
@@ -121,6 +122,10 @@ export class PrReviews {
   }
   private async read(key: string): Promise<PrForReview> {
     const ref = parsePrKey(key);
+    if (ref && isGiteaRepo(ref.repo)) {
+      const pr = await giteaPr(ref.repo, ref.number);
+      return { id: key, open: pr.open, head: pr.head, mine: pr.mine, body: pr.body, pending: null };
+    }
     if (ref && forgeOf(ref.repo) === "gitlab") {
       if (!this.d.gitlab) throw new Error("Reviews on GitLab merge requests aren't available on this host.");
       const mr = await this.gitlabRead(key, true);
@@ -157,7 +162,8 @@ export class PrReviews {
       const event = a.event ?? "comment";
       const summary = a.summary ?? d?.summary ?? "";
       const pinned = a.head ?? d?.head ?? pr.head;
-      const lab = forgeOf(parsePrKey(a.key)?.repo ?? "") === "gitlab";
+      const planRepo = parsePrKey(a.key)?.repo ?? "";
+      const lab = forgeOf(planRepo) === "gitlab" && !isGiteaRepo(planRepo);
       return { ...base, event, head: pinned, onGithub: pr.pending?.comments ?? 0,
         body: lab ? gitlabPlanBody(parsePrKey(a.key)!.repo, summary, d?.comments ?? [], pr.body, event, pr.pending?.comments ?? 0) : reviewBody(summary, d?.comments ?? [], pr.body, pr.pending?.body),
         refused: blocked ?? local ?? reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned, head: pr.head, comments: d?.comments.length ?? 0, onGithub: pr.pending?.comments ?? 0, summary }) };
@@ -232,6 +238,12 @@ export class PrReviews {
     const pinned = a.head ?? draft.head ?? pr.head;
     const why = reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned: pinned || pr.head, head: pr.head, comments: draft.comments.length, onGithub: pr.pending?.comments ?? 0, summary });
     if (why) throw new Error(why);
+    if (isGiteaRepo(parsePrKey(a.key)!.repo)) {
+      const url = await giteaSubmit(a.key, { body: reviewBody(summary, draft.comments, pr.body), event, head: pinned || pr.head });
+      const next = { ...all }; delete next[a.key]; this.save(next);
+      this.d.sent?.(a.key, event);
+      return { review: await this.view(a.key), sent: { event, comments: draft.comments.length, url } };
+    }
     if (forgeOf(parsePrKey(a.key)!.repo) === "gitlab") {
       // Invariant 410: draft notes, one publish with the verdict's state, then Approve pinned to the head seen.
       const mr = await this.gitlabRead(a.key, false);

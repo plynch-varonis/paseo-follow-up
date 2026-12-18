@@ -721,8 +721,6 @@ export default texts(() => ({
         "Settings → Pull requests → PR statistics. Placeholder in the add-repository input, showing the expected owner/repo syntax."],
       "add": ["Add",
         "Settings → Pull requests → PR statistics. Button label; pressing opens the consent sheet for reading statistics from the repository typed in the adjacent input."],
-      "pRStatisticsArenTOnGitLabYet": ["PR statistics aren't on GitLab yet.",
-        "Settings → Pull requests → PR statistics. Validation message below the add-repository input when the entered repository is on GitLab, which PR statistics does not support."],
       "useOwnerRepoLikeExampleApp": ["Use owner/repo, like example/app.",
         "Settings → Pull requests → PR statistics. Validation message below the add-repository input explaining the required owner/repo syntax with a fictional example."],
       "listedAbovePausedTurnItsSwitchOn": ["listed above (paused): turn its switch on",

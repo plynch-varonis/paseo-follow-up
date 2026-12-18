@@ -149,6 +149,7 @@ the developer's; it never clears a Needs-you flag and never passes the Assistant
 | `decide_issue` | `follow.issue-decide` (dry run `follow.issue-decide-plan`) | planned: one decision on one issue (mine, duplicate with `duplicateOf`, not_planned, completed, agent with the `workspaceId` dispatch started), or `undo: true`; recorded with `by: "agent"`. Refused while the feature is off. Turn the feature on or off with `set_feature issues`. |
 | `set_pr_sections` | `follow.set-pr-sections` (dry run `follow.pr-sections`) | planned: the page's sections, the whole value: each one's sort, fold and hide, and up to 6 custom sections (a name and a GitHub search filter; their order is the page's, so Move is a reorder and Delete leaves one out). The page's Add section and every gear item send the same value (invariant 375); the server refuses a duplicate name or a filter that can never match |
 | `reviewer_settings`, `reviewer_suggestions`, `save_reviewers` | `follow.reviewer-settings`, `follow.reviewer-suggestions`, `follow.save-reviewers` | read / planned |
+| (client only) | `follow.forge-hosts` | read |
 | `onboarding_status`, `onboarding_checks`, `set_onboarding` | `follow.onboarding`, `follow.onboarding-checks`, `follow.set-onboarding` | read / planned |
 | `priorities`, `set_priorities` | `follow.priorities` | read / planned |
 | `rank_status`, `rerank_priorities` | `follow.rank-status`, `follow.rank-now` | read / planned |

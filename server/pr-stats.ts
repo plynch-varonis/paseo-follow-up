@@ -13,7 +13,8 @@ import { StatsStore, type RepoStats } from "./pr-stats-store";
 import { StatsSync } from "./pr-stats-sync";
 import { WriteBehind, type WriteHealth } from "./write-behind";
 import { cacheAge } from "../shared/cache-age";
-import { prUrl } from "../shared/forge";
+import { forgeOf, prUrl } from "../shared/forge";
+import { isGiteaRepo } from "./gitea-stats";
 
 /**
  * PR statistics, the service (docs/pr-stats.md): `stats.json` (which repositories are on and how), the opt-in
@@ -41,7 +42,7 @@ export type PrStatsDeps = {
   /** A sync pass that had repositories due, and how it ended, for the job register (Follow-up activity). */
   onRun?: (outcome: { ok: true } | { ok: false; error: unknown }) => void;
   directory: string;
-  api: GithubApi;
+  api: Pick<GithubApi, "graphql">;
   /** The gate's view of the shared budget and the governor. */
   gate: Omit<GateDeps, "slice" | "now">;
   /** The developer's device zone (`follow.client-time-zone`), when known. */
@@ -154,6 +155,7 @@ export class PrStats {
   async set(input: SetPrStatsInput): Promise<StatsSettings> {
     const { repo } = input;
     const perRepo = input.enable !== undefined || input.delete !== undefined || input.windowDays !== undefined || input.team !== undefined || input.ignore !== undefined;
+    if (repo && input.enable === true && forgeOf(repo) === "gitlab" && !isGiteaRepo(repo)) throw new Error("PR statistics aren\'t on GitLab yet.");
     if (perRepo && !repo) throw new Error("Name the repository (owner/repo) to change.");
     if (input.delete && input.enable !== false) throw new Error("Delete only with enable: false (turn stats off and delete the data).");
     if (repo && input.enable === undefined && !input.delete && !(await this.settings()).repos[repo] && perRepo) throw new Error(`PR statistics aren't on for ${repo}. Turn them on first (enable: true).`);
@@ -269,10 +271,12 @@ export class PrStats {
   tick(): void {
     if (this.running) return;
     this.running = (async () => {
-      if (await this.d.githubOff?.()) return;
+      // GitHub off holds GitHub repositories only; Gitea ones don't need it.
+      const off = await this.d.githubOff?.();
       const due = await this.due();
-      for (const repo of due) await this.runRepo(repo);
-      if (due.length) this.d.onRun?.({ ok: true });
+      const run = off ? due.filter(isGiteaRepo) : due;
+      for (const repo of run) await this.runRepo(repo);
+      if (run.length) this.d.onRun?.({ ok: true });
     })().catch(error => { this.d.onRun?.({ ok: false, error }); (this.d.log ?? console.warn)(`[follow-up] PR stats: sync failed: ${error instanceof Error ? error.message : String(error)}`); }).finally(() => { this.running = null; });
   }
   /** One run for a repository, then its status summary in stats.json and the team's members when due. */

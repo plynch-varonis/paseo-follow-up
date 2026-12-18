@@ -9,7 +9,7 @@ import { cacheAge } from "../shared/cache-age";
 import { isGithubOff } from "../shared/github-setup";
 import { MAX_IMAGE_BYTES } from "../shared/images";
 import { GITHUB_IMAGE_HOSTS, PrImages, SIGNED_FRESH_MS, SIGNED_HOSTS, fetchPublicImage, imageDataUrl, pairImages } from "./pr-images";
-import { changeNoun, forgeOf, gitlabUpload, gitlabUploadOfUrl, isGithubRepo, parsePrKey, prKeyOf, refOf, prRef } from "../shared/forge";
+import { changeNoun, forgeOf, gitlabUpload, gitlabUploadOfUrl, isGithubRepo, parsePrKey, prKeyOf, refOf, prRef, isGiteaRepo } from "../shared/forge";
 import type { Pr } from "../shared/model";
 import { checkSections, filtersChanged } from "../shared/pr-sections";
 import {
@@ -27,6 +27,7 @@ import type { InboxAction } from "./pr-actions";
 import { PR_ISSUES_MAX, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
 import { changeRequestAnswer } from "../shared/pr-ownership";
 import { pendingOf } from "./pr-review";
+import { giteaDiff, giteaPr, giteaReply, giteaResolve } from "./gitea-pr";
 import { changedRanges, highlightPatch } from "../shared/highlight";
 import { REVIEW_STATE, type PendingReview, type ReviewEvent } from "../shared/pr-review";
 import { lastAsked as askedNow, mergeAsked, repoKey, reviewerConfig } from "../shared/reviewers";
@@ -950,6 +951,15 @@ export class PrInbox {
   private async detailNow(key: string, o: { head?: string }): Promise<PrDetail> {
     const lab = parsePrKey(key);
     // A merge request's pane is its description from the list; threads and files are GitHub's only for now (absent).
+    if (lab && isGiteaRepo(lab.repo)) {
+      const { head, branch, open: _, ...pr } = await giteaPr(lab.repo, lab.number);
+      const known = this.cache?.prs.find(p => prKey(p) === key);
+      const value: PrDetail = { key, images: {}, ...pr, linked: await this.linkedOf(key, branch, []) };
+      // Read on every ask: a Gitea has no point budget, and nothing tells the list when a thread moves.
+      this.details.set(key, { head, updatedAt: known?.updatedAt ?? 0, at: this.now(), value, branch, closing: [], pending: null });
+      if (this.details.size > 50) this.details.delete(this.details.keys().next().value!);
+      return value;
+    }
     if (lab && !isGithubRepo(lab.repo)) {
       // GitLab: what the list already gave (its assignees), and the branch's and workspace's issues; checks are a count.
       const mr = this.cache?.prs.find(p => prKey(p) === key);
@@ -1071,6 +1081,12 @@ export class PrInbox {
    * every other file on that page opens without a read. Only a file the PR's read listed; nothing is read otherwise.
    */
   async patch(key: string, path: string): Promise<PrPatch> {
+    const gitea = parsePrKey(key);
+    if (gitea && isGiteaRepo(gitea.repo)) {
+      const patch = (await giteaDiff(gitea.repo, gitea.number)).get(path) ?? null;
+      if (patch === null) return { key, path, patch, why: "Gitea shows no patch for this file (binary, or only renamed). Open it on Gitea." };
+      return { key, path, patch, why: null, ...patchMarks(path, patch) };
+    }
     const ref = this.githubRef(key);
     let d = this.details.get(key)?.value ?? await this.detail(key);
     let index = d.files.findIndex(f => f.path === path);
@@ -1159,7 +1175,14 @@ export class PrInbox {
     if ((action === "resolve" && t.resolved) || (action === "unresolve" && !t.resolved)) return t;
     const repo = parsePrKey(key)!.repo;
     let next: ReviewThread;
-    if (action === "reply") {
+    if (isGiteaRepo(repo)) {
+      const { number } = parsePrKey(key)!;
+      if (action === "reply") next = { ...t, comments: [...t.comments, await giteaReply(repo, number, id, text)] };
+      else {
+        await giteaResolve(repo, id, action === "resolve");
+        next = { ...t, resolved: action === "resolve", canResolve: action !== "resolve", canUnresolve: action === "resolve" };
+      }
+    } else if (action === "reply") {
       const reply = await withGithub({ path: "pr-actions" }, () => this.d.repoApi.graphql(repo, REPLY_MUTATION, { thread: id, body: text }));
       const c = reply?.data?.addPullRequestReviewThreadReply?.comment;
       if (!c) throw new Error(firstError(reply) ?? `${changeNoun([repo]).site} didn't take the reply.`);

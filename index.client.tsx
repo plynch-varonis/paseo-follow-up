@@ -69,7 +69,8 @@ import { contributeBrief } from "./client/brief";
 import { contributeDayCard } from "./client/daily-message";
 import { contributeToolsOffCard } from "./client/tools-off";
 import { registerOpenAssistantChat, registerOpenOverseer } from "./client/source-setup";
-import { clientDropRpc, clientTimeZoneRpc, fleetFactsRpc, setOnboardingRpc } from "./shared/contracts";
+import { clientDropRpc, clientTimeZoneRpc, fleetFactsRpc, setOnboardingRpc, forgeHostsRpc } from "./shared/contracts";
+import { setGiteaHosts } from "./shared/forge";
 import { setDropSender } from "./client/drop-report";
 import { createSettings } from "./client/settings-screens";
 import { registerSettingsCopy, useHostCopies } from "./client/settings-host";
@@ -139,6 +140,8 @@ export default function contribute(host: PluginClientContext) {
   // Not in the first frame's task (a-phone-open-paints-first): the report reads nothing the first frame draws.
   const offTimeZone = afterFirstPaint(() => reportTimeZone());
   // A part of the workspace view a boundary left out is reported to the daemon (invariant 266, server/client-drops.ts).
+  // Until it answers, a Gitea PR reads as GitLab's.
+  void client.rpc(forgeHostsRpc, {}).then(v => setGiteaHosts(v.gitea)).catch(() => undefined);
   setDropSender(drop => client.rpc(clientDropRpc, drop));
   const openOverview = () => client.openScreen({ screenId: OVERVIEW });
   const openGroup = (group: string) => client.openScreen({ screenId: OVERVIEW, params: { group, at: String(Date.now()) } });

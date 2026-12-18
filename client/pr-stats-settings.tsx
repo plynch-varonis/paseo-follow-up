@@ -15,7 +15,7 @@ import { Button, errorText, SubmitScope, text, type Theme } from "./kit";
 import { Pressable } from "./text";
 import { Field } from "./field";
 import { DialogFrame } from "./dialog-frame";
-import { GITHUB_REPO, forgeOf, isGithubRepo, isRepo } from "../shared/forge";
+import { GITHUB_REPO, isRepo } from "../shared/forge";
 
 export const prStatsSettingsKey = ["follow-up", "pr-stats-settings"];
 type Row = StatsSettingsView["repos"][number];
@@ -46,7 +46,7 @@ export function PrStatsSettings({ theme, compact, onPage = false }: { theme: The
   const data = query.data;
   const withStats = data?.repos.filter(r => r.state !== "off") ?? [];
   const alreadyOn = data?.repos.find(r => r.repo === adding.trim() && r.state !== "off") ?? null;
-  const addValid = isGithubRepo(adding.trim()) && !alreadyOn;
+  const addValid = isRepo(adding.trim()) && !alreadyOn;
   return <SettingsSection title={tr("settings.stats.pRStatistics")} info={tr("settings.stats.pRStatisticsShowWhoOpensPRsAnd")}>
     {/* Still reading: the card's own shape, a switch row per repository (invariant 819). */}
     {query.isPending && <SettingsSkeleton rows={2} c={c} label={tr("settings.stats.loadingPRStatisticsSettings")} />}
@@ -75,7 +75,7 @@ export function PrStatsSettings({ theme, compact, onPage = false }: { theme: The
             style={{ flex: compact ? undefined : 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: compact ? 15 : 13, backgroundColor: c.surface0 }} />
           {!!adding.trim() && <Button theme={theme} compact={compact} grow={compact} icon="Plus" title={tr("settings.stats.add")} disabled={!addValid} onPress={() => setOptIn(adding.trim())} />}
         </SubmitScope>
-        {!!adding.trim() && !alreadyOn && !isGithubRepo(adding.trim()) && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingBottom: 10, marginTop: -4 }]}>{isRepo(adding.trim()) && forgeOf(adding.trim()) === "gitlab" ? tr("settings.stats.pRStatisticsArenTOnGitLabYet") : tr("settings.stats.useOwnerRepoLikeExampleApp")}</Text>}
+        {!!adding.trim() && !alreadyOn && !isRepo(adding.trim()) && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingBottom: 10, marginTop: -4 }]}>{tr("settings.stats.useOwnerRepoLikeExampleApp")}</Text>}
         {alreadyOn && <Text style={[t.meta, { paddingHorizontal: compact ? 16 : 14, paddingBottom: 10, marginTop: -4 }]}>{tr("settings.stats.isAlready", { repo: alreadyOn.repo, state: alreadyOn.state === "on" ? tr("settings.stats.onState") : tr("settings.stats.listedAbovePausedTurnItsSwitchOn") })}</Text>}
       </SettingsCard>
       {!data.repos.length && <Text style={t.meta}>{tr("settings.stats.repositoriesShowHereOnceFollowUpSees")}</Text>}

@@ -6,7 +6,8 @@ import { WriteBehind } from "./write-behind";
 import type { State } from "../shared/model";
 import { githubApi, type GithubApi } from "./github-api";
 import { MAX_REVIEWERS, cleanList, emptyReviewerConfig, repoKey, reviewerConfigSchema, setReviewerConfig, type ReviewerConfig, type ReviewerEntry } from "../shared/reviewers";
-import { repoOfKey } from "../shared/forge";
+import { isGiteaRepo, repoOfKey } from "../shared/forge";
+import { giteaReviewers } from "./gitea-pr";
 import type { LastAsked } from "../shared/reviewer-preset";
 
 /**
@@ -129,6 +130,8 @@ export class ReviewerSuggestions {
     return value;
   }
   private async load(repo: string) {
+    if (isGiteaRepo(repo)) return giteaReviewers(repo).then(suggestions => ({ suggestions: suggestions as Suggestion[], error: null }),
+      () => ({ suggestions: [] as Suggestion[], error: "Couldn't read this repository's reviewers from Gitea. Type a username instead." }));
     const owner = repo.split("/")[0];
     const read = (path: string) => withGithub({ path: "reviewers" }, () => this.api.rest(repo, path));
     const [people, teams] = await Promise.allSettled([read(`repos/${repo}/collaborators?per_page=100`), read(`repos/${repo}/teams?per_page=100`)]);

@@ -68,7 +68,7 @@ export function numberOfKey(key: string): string | undefined {
  * The sigil before a change's number where a person reads it (`forge-refs`, invariant 346): `!` for a GitLab merge
  * request (on GitLab `#49` is an issue), `#` for a GitHub pull request. Keys keep `#` (`prKeyOf`); only display changes.
  */
-export const sigilOf = (repo: string) => forgeOf(repo) === "gitlab" ? "!" : "#";
+export const sigilOf = (repo: string) => isGitlabProper(repo) ? "!" : "#";
 /** How a person reads a change: `!49` on GitLab, `#49` on GitHub. Every display reference is built here. */
 export const refOf = (repo: string, number: number | string) => `${sigilOf(repo)}${number}`;
 /** A number whose repository isn't known (Paseo's own PR field) or an issue (`#` on both forges): `#49`. */
@@ -162,7 +162,14 @@ export function repoUrl(repo: string): string {
 }
 /** A PR's web page: GitHub's `/pull/N`, GitLab's `/-/merge_requests/N`. */
 /** Hosts that are Gitea (FOLLOW_UP_GITEA_HOSTS, comma separated): their PRs ride the GitLab path through scripts/glab-gitea, but live at `/pulls/N`. */
-export const isGiteaHost = (host: string) => (typeof process !== "undefined" ? process.env.FOLLOW_UP_GITEA_HOSTS ?? "" : "").toLowerCase().split(",").map(h => h.trim()).includes(host.toLowerCase());
+export const isGiteaHost = (host: string) => giteaHosts().includes(host.toLowerCase());
+let told: string[] = [];
+/** The Gitea hosts: the daemon reads `FOLLOW_UP_GITEA_HOSTS`; a client, which has no environment, is told (`follow.forge-hosts`). */
+export const giteaHosts = (): string[] => [...told, ...(typeof process !== "undefined" ? process.env.FOLLOW_UP_GITEA_HOSTS ?? "" : "").toLowerCase().split(",").map(h => h.trim()).filter(Boolean)];
+export const setGiteaHosts = (hosts: readonly string[]) => { told = hosts.map(h => h.toLowerCase()); };
+/** A repository on a Gitea: keyed and followed as GitLab's are (`host/owner/name`), but read and worded as its own. */
+export const isGiteaRepo = (repo: string) => forgeOf(repo) === "gitlab" && isGiteaHost(repo.slice(0, repo.indexOf("/")));
+const isGitlabProper = (repo: string) => forgeOf(repo) === "gitlab" && !isGiteaRepo(repo);
 export const prUrl = (repo: string, number: number | string) => forgeOf(repo) === "gitlab" ? `${repoUrl(repo)}/${isGiteaHost(gitlabParts(repo).host) ? "pulls" : "-/merge_requests"}/${number}` : `${repoUrl(repo)}/pull/${number}`;
 /** A key's web page, or null when it isn't a key. */
 export function prKeyUrl(key: string): string | null {
@@ -282,5 +289,6 @@ export const PR_URLS_IN_TEXT = /https:\/\/(?:github\.com|app\.graphite\.(?:com|d
 export type ChangeNoun = { one: string; many: string; One: string; Many: string; short: string; shorts: string; site: string };
 const GITHUB_NOUN: ChangeNoun = { one: "pull request", many: "pull requests", One: "Pull request", Many: "Pull requests", short: "PR", shorts: "PRs", site: "GitHub" };
 const GITLAB_NOUN: ChangeNoun = { one: "merge request", many: "merge requests", One: "Merge request", Many: "Merge requests", short: "MR", shorts: "MRs", site: "GitLab" };
+const GITEA_NOUN: ChangeNoun = { ...GITHUB_NOUN, site: "Gitea" };
 /** "merge request" only when there are repositories and every one is on GitLab; "pull request" otherwise (none or mixed). */
-export const changeNoun = (repos: readonly string[]): ChangeNoun => repos.length && repos.every(r => forgeOf(r) === "gitlab") ? GITLAB_NOUN : GITHUB_NOUN;
+export const changeNoun = (repos: readonly string[]): ChangeNoun => !repos.length ? GITHUB_NOUN : repos.every(isGitlabProper) ? GITLAB_NOUN : repos.every(isGiteaRepo) ? GITEA_NOUN : GITHUB_NOUN;

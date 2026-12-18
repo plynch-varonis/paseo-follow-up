@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { statsRecordSchema, STATS_PAGE_SIZE, type StatsRecord } from "../shared/pr-stats-records";
 import { WriteBehind, type WriteHealth } from "./write-behind";
-import { githubRepoSchema, isGithubRepo } from "../shared/forge";
+import { isRepo, repoSchema } from "../shared/forge";
 
 /**
  * PR statistics' records, one file per opted-in repository: `plugin-data/follow-up/stats/<owner>/<repo>.json`
@@ -23,7 +23,7 @@ export const STATS_WINDOW_DEFAULT = 90;
 
 const at = z.number().int().nonnegative();
 export const statsMetaSchema = z.object({
-  repo: githubRepoSchema(),
+  repo: repoSchema,
   /** The repository's default branch, from the last page read (stack detection: a PR based elsewhere may be stacked). */
   defaultBranch: z.string().nullable(),
   /** The newest updatedAt an incremental walk has fully covered (epoch s); null before the first page. */
@@ -56,9 +56,9 @@ export function freshMeta(repo: string, windowDays = STATS_WINDOW_DEFAULT): Stat
 
 /** The file for a repository, or null for a name that isn't `owner/repo` (never a path outside `stats/`). */
 export function statsPath(directory: string, repo: string): string | null {
-  if (!isGithubRepo(repo)) return null;
-  const [owner, name] = repo.split("/");
-  return join(directory, "stats", owner!, `${name}.json`);
+  // owner/name, or Gitea's host/owner/name; isRepo refuses "." and ".." segments.
+  if (!isRepo(repo)) return null;
+  return join(directory, "stats", ...repo.split("/")) + ".json";
 }
 
 const recordBytes = new WeakMap<StatsRecord, Buffer>();

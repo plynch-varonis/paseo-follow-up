@@ -76,7 +76,7 @@ class GraphqlError extends Error { constructor(message: string, readonly status:
 
 export class StatsSync {
   private now: () => number;
-  constructor(private o: { api: GithubApi; gate: StatsGate; store: StatsStore; now?: () => number; log?: (line: string) => void }) { this.now = o.now ?? Date.now; }
+  constructor(private o: { api: Pick<GithubApi, "graphql">; gate: StatsGate; store: StatsStore; now?: () => number; log?: (line: string) => void }) { this.now = o.now ?? Date.now; }
 
   /**
    * One run for a repository: the incremental walk, review follow-ups, then backfill pages while the gate allows.

@@ -59,7 +59,7 @@ import { IMAGE_TYPES, imageSupportSchema, imageTargetSchema, imageUploadsSchema 
 import { actionPlanSchema, actionResultSchema, browserCommandSchema, browserExchangeSchema, browserPrSchema, browserStatusSchema, prActionKind } from "./pr-actions";
 import { agentCommandSchema, COMMAND_SOURCES } from "./agent-commands";
 import { FIELD_VALUE_MAX, alertSchema, attentionSetInput, attentionSetOutput } from "./alerts";
-import { GITHUB_REPO, prKeySchema, repoSchema } from "./forge";
+import { prKeySchema, repoSchema } from "./forge";
 import { AVATARS_PER_READ, avatarKeySchema } from "./avatars";
 import { decisionRecordSchema, decisionSchema, triageViewSchema } from "./issue-triage";
 /** Each workspace's first live Compass note as one line (shared/compass.ts noteLines). */
@@ -192,8 +192,10 @@ const reviewerSettingsSchema = lazySchema(() => z.object({ config: reviewerConfi
 export const reviewerSettingsRpc = defineRpc({ name: "follow.reviewer-settings", input: lazySchema(() => z.object({})), output: reviewerSettingsSchema });
 /** `repo: null` is the default for all repos. An empty list clears it. */
 export const saveReviewersRpc = defineRpc({ name: "follow.save-reviewers", input: lazySchema(() => z.object({ repo: z.string().regex(REPO).nullable(), reviewers: reviewerListSchema })), output: reviewerSettingsSchema });
+/** The hosts that are a Gitea, so the client words and links their PRs as Gitea's (`setGiteaHosts`). */
+export const forgeHostsRpc = defineRpc({ name: "follow.forge-hosts", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ gitea: z.array(z.string()) })) });
 /** Autocomplete from the repository's collaborators and teams. Read on demand and cached; never polled. */
-export const reviewerSuggestionsRpc = defineRpc({ name: "follow.reviewer-suggestions", input: lazySchema(() => z.object({ repo: z.string().regex(GITHUB_REPO) })), output: lazySchema(() => z.object({ suggestions: z.array(z.object({ login: z.string(), name: z.string().nullable(), kind: z.enum(["user", "team"]) })), error: z.string().nullable() })) });
+export const reviewerSuggestionsRpc = defineRpc({ name: "follow.reviewer-suggestions", input: lazySchema(() => z.object({ repo: z.string().regex(REPO) })), output: lazySchema(() => z.object({ suggestions: z.array(z.object({ login: z.string(), name: z.string().nullable(), kind: z.enum(["user", "team"]) })), error: z.string().nullable() })) });
 
 export const projectSettingsRpc = defineRpc({ name: "follow.project-settings", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ projects: z.array(projectSchema) })) });
 export const setProjectTrackingRpc = defineRpc({ name: "follow.set-project-tracking", input: lazySchema(() => z.object({ projectId: idSchema, enable_default_tracking: z.boolean() })), output: lazySchema(() => z.object({ projects: z.array(projectSchema) })) });

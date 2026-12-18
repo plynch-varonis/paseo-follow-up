@@ -10,7 +10,7 @@
 import { z } from "zod";
 import { imageAt, markdownText } from "./markdown";
 import { bodyMarkdown, REPLY_MAX } from "./pr-inbox";
-import { changeNoun, forgeOf, gitlabUpload, refOf, parsePrKey } from "./forge";
+import { changeNoun, forgeOf, gitlabUpload, refOf, parsePrKey, isGiteaRepo } from "./forge";
 import { lazySchema } from "./lazy-schema";
 
 /** The three verdicts a review is sent with (GitHub's COMMENT, APPROVE, REQUEST_CHANGES). */
@@ -353,7 +353,7 @@ export type ReviewFacts = {
 /** Why a review can't be sent like this, in plain words; null when it can. */
 export function reviewRefusal(f: ReviewFacts): string | null {
   const repo = parsePrKey(f.key)?.repo ?? "";
-  const lab = forgeOf(repo) === "gitlab"; const one = changeNoun([repo]).one;
+  const lab = forgeOf(repo) === "gitlab" && !isGiteaRepo(repo); const one = changeNoun([repo]).one;
   if (!f.open) return `This ${one} isn't open any more.`;
   // GitLab decides Approve itself: it is sent, and a refusal shows GitLab's own words (invariant 409). Its approvals
   // read (`user_can_approve`) is no answer: gitlab.com says false for an author it then lets approve.

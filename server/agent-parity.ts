@@ -453,6 +453,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.install-update": { tools: ["install_update"] },
   "follow.usage-seen": { exempt: "The usage page hands each host every other host's own model use (invariant 508); usage_stats and activity on that host read the sums, with each host's `hosts` entry." },
   "follow.hosts-seen": { exempt: "The Hosts card hands each host what it saw of every host; updates_status's hosts tells an agent. Each host's Update is install_update on that host." },
+  "follow.forge-hosts": { exempt: "The client asks which configured hosts are Gitea before it draws PR wording; an agent reads the repository names themselves and cannot change the daemon's environment." },
   "follow.client-drop": { exempt: "The client reports a part of the view a boundary left out (invariant 266), for the developer to read on the host; nothing for an agent to do." },
   "follow.client-time-zone": { exempt: "The device reports its timezone so an agent's tonight/tomorrow match the developer's clock; nothing for an agent to do." },
   "follow.retry-move": { tools: ["retry_move"] },
