@@ -2933,11 +2933,13 @@ async function noRealHost(page) {
 const failures = [];
 function makeShooter({ browser, port, out, scheme: forced, optimiser, results, crashed }) {
   /** Opens the web app in a fresh context, runs `drive`, and returns the PNG (optionally clipped to what drive returns). */
-  async function capture(name, viewport, theme, drive, { seen = null, scale = null, init = null, ws = null, mobile = false, after = null } = {}) {
+  // `motion`: shots run with reduced motion (one still frame); a scene about motion itself (spinner-phase) passes
+  // "no-preference", else Spinner draws its still mark and there is no spin to judge (invariant 207).
+  async function capture(name, viewport, theme, drive, { seen = null, scale = null, init = null, ws = null, mobile = false, after = null, motion = "reduce" } = {}) {
     const colorScheme = forced ?? theme;
     // Always open at desktop width: on a phone Paseo's sidebar is a drawer, so phone frames open Home first, then narrow.
     // `mobile`: Chromium as a phone browser, where text-size-adjust (search-wrap's large font) takes effect.
-    const context = await browser.newContext({ viewport: DESKTOP, colorScheme, deviceScaleFactor: scale ?? (viewport.width < 768 ? 2 : desktopScale), reducedMotion: "reduce", timezoneId: "UTC", locale: "en-US", ...(mobile ? { isMobile: true, hasTouch: true } : {}) });
+    const context = await browser.newContext({ viewport: DESKTOP, colorScheme, deviceScaleFactor: scale ?? (viewport.width < 768 ? 2 : desktopScale), reducedMotion: motion, timezoneId: "UTC", locale: "en-US", ...(mobile ? { isMobile: true, hasTouch: true } : {}) });
     try {
       await context.addInitScript(INIT, { seen, uiSize: UI_SIZE });
       if (init) await context.addInitScript(init);
@@ -3313,6 +3315,10 @@ async function openChat(page, title, prompt) {
     await more.click();
   }
   await row.click({ timeout: 30000 });
+  // The pointer leaves the sidebar, as a person's does once the chat opens: left on the row, the row's hover card
+  // covers the chat's left half and eats the scene's next click there ("Ran N commands", pic-card-sent).
+  const view = page.viewportSize();
+  if (view) await page.mouse.move(view.width - 2, Math.round(view.height / 2));
   await page.getByText(prompt).first().waitFor();
   await composerSettled(page);
 }
@@ -4577,15 +4583,13 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
         await openHome(page);
         const view = page.getByTestId("plugin-sidebar-view");
         await page.locator('[id^="follow-up-row-"] [role="progressbar"]').first().waitFor({ timeout: 60000 });
-        await view.locator('[role="progressbar"]').first().waitFor({ timeout: 60000 });
-        // The sidebar's spinners mount again about half a turn (RNW's spin is 750 ms) into Home's spinners' turn, so on
-        // a build where each spin starts at its mount they are far apart.
+        // The sidebar view lists Needs you first and draws its rows in a windowed list, so its Working rows sit below
+        // the fold and aren't mounted. Its Working badge mounts them, about half a turn (RNW's spin is 750 ms) into
+        // Home's spinners' turn, so on a build where each spin starts at its mount they are far apart.
         const into = (await angles(page)).find(s => s.where === "home")?.angle ?? 0;
         await page.waitForTimeout(Math.round(((180 - into + 360) % 360) / 360 * 750));
-        // Needs you alone (the Working rows leave), then the filter off again (they mount anew).
-        await view.getByTestId("follow-up-status-badge-needs").click();
-        await view.locator('[role="progressbar"]').first().waitFor({ state: "detached" });
-        await view.getByTestId("follow-up-status-badge-needs").click();
+        const working = view.getByTestId("follow-up-status-badge-running");
+        await working.click();
         await view.locator('[role="progressbar"]').first().waitFor();
         await page.waitForTimeout(300);
         await judge(`desktop-${scheme}`, page, 6);
@@ -4594,16 +4598,22 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
         await first.scrollIntoViewIfNeeded();
         const b = await view.boundingBox(), r = await first.boundingBox();
         await frames(page, `sidebar-${scheme}`, { x: b.x, y: Math.max(0, r.y - 40), width: Math.min(300, b.width), height: 240 });
-      });
+        await working.click(); // the filter is a saved view choice: off again for the shots after this one
+      }, { motion: "no-preference" });
       await shoot(`spinner-phase-${tag}-phone-${scheme}`, PHONE, scheme, async page => {
         await openHome(page);
         await page.setViewportSize(PHONE);
+        // Home lists Needs you first in a windowed list: on a phone its Working rows are below the fold and not mounted.
+        // Home's status strip (StatusStrip: "Working, 6. Show only these"), not the sidebar view's badge ("6 Working").
+        const working = page.getByRole("button", { name: /^Working, \d+\./ }).filter({ visible: true }).first();
+        await working.click();
         await page.locator('[id^="follow-up-row-"] [role="progressbar"]').first().waitFor({ timeout: 60000 });
         await page.locator('[id^="follow-up-row-"] [role="progressbar"]').first().scrollIntoViewIfNeeded();
         await page.waitForTimeout(300);
         await judge(`phone-${scheme}`, page, 3);
         await frames(page, `phone-${scheme}`, null);
-      });
+        await working.click();
+      }, { motion: "no-preference" });
     }
     await fs.writeFile(join(out, `spinner-phase-${tag}.json`), JSON.stringify(report, null, 2) + "\n");
   }
@@ -6848,12 +6858,16 @@ async function slashCommandShots({ shoot, seeded, home, restart }) {
     if (broken.length && !argv.includes("--before")) throw new Error(`${name}: ${broken.join("; ")}`);
   };
   const homeAt = (width, title = "Billing retries") => async page => { await page.setViewportSize({ width, height: 900 }); await openHome(page); await openHomeRow(page, title); };
-  // Scrolls the pane until the box sits `room` px under the scroll view's top: a chat with little room above.
+  // Scrolls the pane until the box sits `room` px under the scroll view's top: a chat with little room above. A pane
+  // whose content ends too soon to scroll that far gets a blank spacer at its end first (the column free below the box).
   const cramp = room => page => page.evaluate(want => {
     const field = document.activeElement;
     for (let el = field.parentElement; el; el = el.parentElement) {
-      if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
-        el.scrollTop += field.getBoundingClientRect().top - el.getBoundingClientRect().top - want; return;
+      if (/auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight >= 300) { // the pane, not a box of its own
+        const need = () => field.getBoundingClientRect().top - el.getBoundingClientRect().top - want;
+        const short = need() - (el.scrollHeight - el.clientHeight - el.scrollTop);
+        if (short > 0) { const pad = document.createElement("div"); pad.dataset.shotSpacer = "1"; pad.style.cssText = `height:${Math.ceil(short) + 1}px;flex-shrink:0`; el.appendChild(pad); }
+        el.scrollTop += need(); return;
       }
     }
   }, room);
@@ -8300,7 +8314,11 @@ try {
   const onboardingProviders = variant ? Object.keys(PROVIDER_TOOLS) : [];
   await fs.writeFile(join(home, "config.json"), JSON.stringify(harnessConfig({ port, webUi: true, mcp: !!variant, real: onboardingProviders,
     providers: Object.fromEntries(onboardingProviders.map(id => [id, { command: { mode: "replace", argv: [join(variant.providers.includes(id) ? bin : join(root, "not-installed"), id)] } }])) })));
-  const packed = JSON.parse((await exec("npm", ["pack", "--json", "--pack-destination", root], { timeout: 120000 })).stdout)[0];
+  // One pack at a time per checkout: prepack writes the shipped client entry (index.client.ts) into the checkout and
+  // postpack deletes it, so a run packing beside another lost it to the other's postpack. Its tarball then had only the
+  // source entry, and Paseo 0.21.5's build refused shared/own-version.ts's package.json import (outside-runs, 2026-12-18).
+  const packLock = join(tmpdir(), `follow-shots-pack-${createHash("sha1").update(process.cwd()).digest("hex").slice(0, 12)}.lock`);
+  const packed = JSON.parse((await exec("flock", [packLock, "npm", "pack", "--json", "--pack-destination", root], { timeout: 300000 })).stdout)[0];
   await exec("tar", ["-xzf", join(root, packed.filename), "--strip-components=1", "-C", plugin]);
   await linkRuntimeDeps(plugin);
   if (argv.includes("--menus-before")) {
@@ -8416,6 +8434,15 @@ try {
     catch { if (daemon.exitCode !== null) throw new Error(`isolated daemon exited; see ${join(root, "daemon.log")}`); if (i > 120) throw new Error("isolated daemon did not start"); await new Promise(r => setTimeout(r, 250)); }
   }
   if (!variant || variant.providers.includes("fixture")) await cli("plugin", "install", fixture);
+  // outside-runs: Follow-up reads Progress's run files only while Paseo lists a `progress` plugin (an uninstalled owner's
+  // runs show nowhere, server/outside-runs). An empty stand-in with that id, in before Follow-up so its worker's first
+  // plugin-list read (cached PLUGIN_LIST_TTL_MS) already sees it.
+  if (only.includes("outside-runs")) {
+    const stand = join(root, "progress-stand-in"); await fs.mkdir(stand, { recursive: true });
+    await fs.writeFile(join(stand, "paseo-plugin.json"), JSON.stringify({ id: "progress", name: "Progress (stand-in)", requirements: { paseo: ">=0.11.0" } }));
+    await fs.writeFile(join(stand, "index.server.ts"), "export default function contribute() { return () => {}; }\n");
+    await cli("plugin", "install", stand);
+  }
   await cli("plugin", "install", plugin);
   // progress: Progress 1.17.1 beside Follow-up (packed with --ignore-scripts; its scripts never run).
   // progress: Progress beside Follow-up, from an unpacked package directory you give (its scripts never run).
@@ -8711,7 +8738,9 @@ async function menuBoundsShots({ shoot }) {
         const height = (await first.boundingBox()).height;
         await page.keyboard.press("Escape");
         await first.waitFor({ state: "hidden" });
-        await page.clock.setFixedTime(BASE + VIEW + 1000); // A fresh gesture under this harness's frozen clock.
+        // A fresh gesture: the row menu drops a second open within 700 ms as the same gesture (client/row-menu.tsx
+        // SAME_GESTURE_MS), timed on the monotonic clock, which the harness's frozen Date doesn't hold.
+        await page.waitForTimeout(750);
         await row.evaluate((el, height) => {
           const view = el.closest('[data-testid="plugin-sidebar-view"]').getBoundingClientRect();
           const r = el.getBoundingClientRect();
@@ -8768,15 +8797,23 @@ async function menuBoundsShots({ shoot }) {
       await menu.waitFor(); // Escape backs out of confirmation, rather than dismissing the entire menu.
       await page.keyboard.press("Escape");
       await menu.waitFor({ state: "hidden" });
-      await page.clock.setFixedTime(BASE + VIEW + 1000);
+      await page.waitForTimeout(750); // a fresh gesture (SAME_GESTURE_MS, as above)
       await row.click({ button: "right", position: { x: 40, y: 12 } });
       await bounded(page, menu, "resized menu capture");
     });
+    // Home's sort is the Display menu's Sort by page (client/home-chrome.tsx DisplayMenu): open it, then its Sort by.
+    const homeSort = async (page, name) => {
+      await page.getByRole("button", { name: /^Display: / }).filter({ visible: true }).first().click();
+      const display = page.getByRole("menu", { name: "Display", exact: true });
+      await bounded(page, display, `${name} (Display)`);
+      await display.getByRole("menuitem", { name: /^Sort by/ }).click();
+      await display.getByRole("menuitem", { name: "Back from Sort by" }).waitFor();
+      await bounded(page, display, name);
+      return display;
+    };
     await shoot("menus-sort-light", { width: 1280, height: 720 }, "light", async page => {
       await openHome(page);
-      await page.getByRole("button", { name: /^Sort:/ }).first().click();
-      const sort = page.getByRole("menu", { name: "Sort workspaces" });
-      await bounded(page, sort, "Home sort");
+      const sort = await homeSort(page, "Home sort");
       await page.keyboard.press("Escape");
       await sort.waitFor({ state: "hidden" });
       const spec = WORKSPACES.find(w => w.key === "billing");
@@ -8789,8 +8826,7 @@ async function menuBoundsShots({ shoot }) {
       await bounded(page, page.getByRole("menu", { name: "Actions for Billing retries" }), "main tab More");
       await page.keyboard.press("Escape");
       await openHome(page);
-      await page.getByRole("button", { name: /^Sort:/ }).first().click();
-      await bounded(page, page.getByRole("menu", { name: "Sort workspaces" }), "Home sort capture");
+      await homeSort(page, "Home sort capture");
     });
     await shoot("menus-catch-up-dark", DESKTOP, "dark", async page => {
       await openHome(page);

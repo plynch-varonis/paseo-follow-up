@@ -23,6 +23,15 @@ async function peekShots({ shoot }) {
   const peek = page => page.locator("[data-follow-peek]").first();
   const hoverOpen = async (page, target) => {
     await target.waitFor({ timeout: 60_000 });
+    // The pointer rests once: a line still moving under it (a permission's Needs you card laying out above it) reads as
+    // the pointer leaving, which rightly drops the open (shared/peek.ts). Hover once the line holds still; one that never
+    // does is a real fault, not a timing one.
+    let last = null, still = 0;
+    for (const end = Date.now() + 15_000; still < 3; await page.waitForTimeout(250)) {
+      const b = await target.boundingBox();
+      still = b && last && Math.abs(b.x - last.x) < 0.5 && Math.abs(b.y - last.y) < 0.5 ? still + 1 : 0; last = b;
+      if (Date.now() > end) throw new Error(`the line kept moving for 15 s (last at ${JSON.stringify(last)})`);
+    }
     page.keepPointer = true; // the peek closes when the pointer leaves its line, as it should
     await target.hover();
     await peek(page).waitFor({ timeout: 15_000 }).catch(async error => {
@@ -51,7 +60,8 @@ async function peekShots({ shoot }) {
     await shoot(`peek-panel-live-${theme}`, TALL, theme, async page => { await panel(page, PEEK_STATES[0]); await hoverOpen(page, sideLine(page, "Capping the retry gap")); });
     await shoot(`peek-panel-permission-${theme}`, TALL, theme, async page => {
       await panel(page, PEEK_STATES[1]); await hoverOpen(page, sideLine(page, "Rebuilding the bundle"));
-      await peek(page).getByText("Allow", { exact: true }).waitFor({ timeout: 30_000 });
+      // The peek holds a second, hidden "Allow" (one shows): wait for the visible one.
+      await peek(page).getByText("Allow", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     });
     await shoot(`peek-panel-done-${theme}`, TALL, theme, async page => { await panel(page, PEEK_STATES[2]); await hoverOpen(page, sideLine(page, "Fixing the flaky test")); });
     await shoot(`peek-home-${theme}`, DESKTOP, theme, async page => {

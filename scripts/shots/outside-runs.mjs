@@ -47,13 +47,14 @@ async function outsideRunsShots({ shoot, call, home }) {
       });
     }
   }
+  // One-shot: the click turns the switch off, so a w2000 copy re-running the drive would turn it back on (noWide).
   await shoot("outside-runs-off-desktop-light", DESKTOP, "light", async page => {
     await openSettingsAt(page, "agents", DESKTOP);
     await sw(page).waitFor({ timeout: 30_000 }); await sw(page).click();
     await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="Show Progress runs"][aria-checked="false"]'), null, { timeout: 15_000 }).catch(() => undefined);
     if ((await call("follow.agent-settings", {}))?.outsideRuns?.enabled !== false) throw new Error("outside-runs: the switch didn't save off");
     await sw(page).scrollIntoViewIfNeeded();
-  });
+  }, { noWide: true });
   await call("follow.set-outside-runs", { progress: true });
   if (await fs.readFile(join(folder, "progress.jsonl"), "utf8") !== before) throw new Error("outside-runs: Progress's file changed (an-outside-run-is-read-only)");
 }

@@ -52,8 +52,18 @@ async function yourQuestionsShots({ shoot, call, seeded, home, cli }) {
   await fs.writeFile(promptFile, prompt(q1));
   await cli("send", billing.agentId, "--prompt-file", promptFile, "--no-wait");
   await answer(q1, A1);
-  // Still asking: queued behind the agent's turn.
-  await ask("Does #143 need a data migration, or is the new column nullable?");
+  // A question delivered while a turn runs settles when that turn ends (server/context-requests.ts turnEnded), so the
+  // next one waits for A1's turn to end, and its own turn is held: the agent stays mid-turn on it, and it stays asking
+  // (queued, then sent) for every shot, the midturn ones last. Without the hold the scripted agent said A1 again and the question
+  // settled as "Answered · from its chat".
+  const history = join(home, `fixture-history-${billing.agentId}.jsonl`);
+  await kit.until("billing's A1 turn ends", async () => (await fs.readFile(history, "utf8").catch(() => "")).includes("fixed 30 s gap keeps us")
+    && (await kit.client.fetchAgent(billing.agentId)).agent?.status === "idle");
+  await agentSays([{ hold: true }]);
+  const still = await ask("Does #143 need a data migration, or is the new column nullable?");
+  // The harness's crawling clock holds the queue's send for a while (queued in the first shots, sent during them);
+  // whenever it goes, the held turn keeps it asking.
+  if ((await question(still.id)).state !== "asking") throw new Error("your-questions: the #143 question settled before the shots");
   const visible = l => l.filter({ visible: true }).first();
   const card = page => visible(page.locator("[data-your-questions]"));
   const ready = async page => { await visible(page.getByText(/fixed 30 s gap keeps us/)).waitFor({ timeout: 60_000 }); };
@@ -75,11 +85,40 @@ async function yourQuestionsShots({ shoot, call, seeded, home, cli }) {
   // aside and the field with its Send scrolls into view, invariant 43).
   const reply = async page => { page.keepFocus = true; await visible(page.getByRole("button", { name: "Reply", exact: true })).click(); await visible(page.getByLabel("Your reply")).fill("Cap it at 45 s and open a PR"); await page.waitForTimeout(800); };
   // Desktop unfolds the history in the card: scroll so its row is at the top and the opened list shows under it.
-  const history = async page => { const row = visible(page.getByRole("button", { name: /^History, \d+ questions?/ })); await row.click(); await visible(page.getByLabel("Search questions and answers")).waitFor(); if (page.viewportSize().width > PHONE.width) await row.evaluate(el => el.scrollIntoView({ block: "start" })); await page.waitForTimeout(400); };
+  // The row's click can land on an agent's hover card instead (2026-12-17, desktop light w2000): Esc and click again.
+  const openHistory = async page => {
+    const row = visible(page.getByRole("button", { name: /^History, \d+ questions?/ }));
+    for (let i = 0; ; i++) {
+      await row.click();
+      try { await visible(page.getByLabel("Search questions and answers")).waitFor({ timeout: 8000 }); return row; }
+      catch (error) { if (i >= 2) throw error; await page.keyboard.press("Escape"); }
+    }
+  };
+  const historyOf = async page => { const row = await openHistory(page); if (page.viewportSize().width > PHONE.width) await row.evaluate(el => el.scrollIntoView({ block: "start" })); await page.waitForTimeout(400); };
+  // Catch up deals one card per Needs-you row (shared/catch-up.ts rowCards): Billing retries' answer to read is the
+  // row's last card, after its decision question and the #141/#142 PR items. The developer removes those (each one's
+  // Remove, the x's own follow.dismiss call; in the UI a second press within the double-click window is ignored), so
+  // the answer is the row's card, and skips every other row. Undo puts each back after the Catch up shots, in reverse,
+  // so every other shot has them again.
+  const undos = [];
+  const clearRowAhead = async () => {
+    for (let i = 0; i < 12; i++) {
+      const card = (await call("follow.catch-up-deck", {})).cards.find(c => c.workspaceId === billing.workspaceId || c.agentId === billing.agentId);
+      if (!card) throw new Error("your-questions: Billing retries has no Catch up card");
+      if (card.kind === "answer") return;
+      const target = card.questionId ? { workspaceId: billing.workspaceId, key: `question:${card.questionId}` }
+        : card.kind === "item" ? { workspaceId: billing.workspaceId, key: card.key.slice(card.key.indexOf("|") + 1) } : { agentId: card.agentId ?? billing.agentId };
+      await call("follow.dismiss", target);
+      undos.unshift(target);
+    }
+    throw new Error("your-questions: Billing retries' answer never became its Catch up card");
+  };
+  const restoreRow = async () => { for (const t of undos.splice(0)) await call("follow.dismiss", { ...t, undo: true }).catch(error => console.error(`[shots] your-questions: undo ${JSON.stringify(t)} failed: ${error.message}`)); };
   const catchUp = async (page, vp) => {
     await openHome(page); if (vp === PHONE) await page.setViewportSize(PHONE);
     await openCatchUp(page);
-    for (let i = 0; !(await visible(page.locator("[data-catch-up-card]").getByText(/fixed 30 s gap keeps us/)).isVisible()); i++) {
+    const shown = visible(page.locator("[data-catch-up-card]"));
+    for (let i = 0; !(await shown.getByText(/fixed 30 s gap keeps us/).isVisible()); i++) {
       if (i > 40) throw new Error("your-questions: no Catch up card shows the answer");
       await page.getByRole("button", { name: /^Skip this (?!workspace)/ }).filter({ visible: true }).first().click();
       await page.waitForTimeout(250);
@@ -90,7 +129,7 @@ async function yourQuestionsShots({ shoot, call, seeded, home, cli }) {
   const chat = async (page, vp) => { await openChat(page, spec.title, spec.prompt); if (vp === PHONE) await page.setViewportSize(PHONE); const msg = visible(page.getByText(/^Your question \(ctx-[0-9a-f]{8}\) · answer with context_reply:/)); await msg.waitFor({ timeout: 60_000 }); await msg.evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(400); };
   // The history's search typed on the Hebrew layout (invariant 283): רקארט is "retry".
   const historyLayout = async page => {
-    await history(page);
+    await historyOf(page);
     const field = visible(page.getByLabel("Search questions and answers"));
     await field.click(); await field.pressSequentially("רקארט", { delay: 15 }); await page.waitForTimeout(500);
     if (!await visible(page.getByText("Showing results for “\u2068retry\u2069”")).isVisible()) throw new Error("your-questions: no Showing results for retry");
@@ -112,10 +151,14 @@ async function yourQuestionsShots({ shoot, call, seeded, home, cli }) {
     await each("home-phone", PHONE, page => homeAt(page, PHONE));
     await each("reply-desktop", TALL, async page => { await panel(page); await reply(page); });
     await each("reply-phone", PHONE, async page => { await homeAt(page, PHONE); await reply(page); });
-    await each("history-desktop", TALL, async page => { await panel(page); await history(page); });
-    await each("history-phone", PHONE, async page => { await homeAt(page, PHONE); await history(page); });
-    await each("catchup-desktop", DESKTOP, page => catchUp(page, DESKTOP));
-    await each("catchup-phone", PHONE, page => catchUp(page, PHONE));
+    await each("history-desktop", TALL, async page => { await panel(page); await historyOf(page); });
+    await each("history-phone", PHONE, async page => { await homeAt(page, PHONE); await historyOf(page); });
+    // A failed clear fails the Catch up shots alone, never the rest of the scene.
+    const cleared = await clearRowAhead().then(() => null, error => error);
+    try {
+      await each("catchup-desktop", DESKTOP, page => { if (cleared) throw cleared; return catchUp(page, DESKTOP); });
+      await each("catchup-phone", PHONE, page => { if (cleared) throw cleared; return catchUp(page, PHONE); });
+    } finally { await restoreRow(); }
     await each("chat-desktop", DESKTOP, page => chat(page, DESKTOP));
     await each("chat-phone", PHONE, page => chat(page, PHONE));
     // The compact field (2026-11-27): Add image is an icon inside the field and the hint is behind the header's ?.
@@ -145,12 +188,8 @@ async function yourQuestionsShots({ shoot, call, seeded, home, cli }) {
       });
     }
   }
-  // Last, since it changes the agent's state: the main agent mid-turn (a held turn), so Paseo's directory has the
-  // workspace running and the still-queued question says why it waits.
-  await agentSays([{ hold: true }]);
-  const holdFile = join(home, "yq-hold.txt");
-  await fs.writeFile(holdFile, "Carry on with the dunning email.");
-  await cli("send", billing.agentId, "--prompt-file", holdFile, "--no-wait");
+  // The main agent mid-turn (the #143 question's held turn, set up above), so Paseo's directory has the workspace
+  // running and the question still asking says why no answer has come.
   for (const theme of ["light", "dark"]) await shoot(`yq-midturn-phone-${theme}`, PHONE, theme, async page => {
     await panelPhone(page);
     await visible(page.getByText(/· the agent is mid-turn$/)).waitFor({ timeout: 90_000 });

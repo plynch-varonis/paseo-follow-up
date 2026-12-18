@@ -26,7 +26,9 @@ async function dialogFitShots({ shoot, billing }) {
       await page.getByRole("button", { name: /^Pull request #?142: / }).filter({ visible: true }).first().click();
       await page.getByText(/check.*failed.*test/i).filter({ visible: true }).first().waitFor();
     }],
-    ["report", /^(Send to agent|Start agent and send|Start workspace and send|Open on GitHub)$/, async page => {
+    // The form's one primary: Start report (it starts the report workspace and sends; client/report-issue.tsx), or Open on
+    // GitHub where no workspace can take it. Start report carries its quiet send key after the title on desktop.
+    ["report", /^(Start report|Open on GitHub)\b/, async page => {
       await openPanel(page);
       await page.getByRole("button", { name: "More actions for this workspace" }).first().click();
       await page.getByRole("menuitem", { name: "Report an issue…" }).filter({ visible: true }).first().click();

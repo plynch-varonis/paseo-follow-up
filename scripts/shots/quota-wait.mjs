@@ -32,12 +32,15 @@ async function quotaWaitShots({ shoot: shootAny, call, home }) {
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   await fs.writeFile(join(smart, `accounts-${month}.jsonl`), JSON.stringify({ accountId: "claude-main", family: "claude", fetchedAt: now.toISOString(),
     windows: { five_hour: { pct: 100, resetsAt: new Date(now.getTime() + 95 * 60_000).toISOString() }, seven_day: { pct: 64, resetsAt: new Date(now.getTime() + 3 * 86400_000).toISOString() } } }) + "\n");
+  // The worker caches its usage read for USAGE_TTL_MS (60 s, server/usage.ts) and arms its directory watch only when the
+  // smart-session directory existed at Home's first subscribe; the harness makes the directory just now, so the file is
+  // read on the first refresh after the cache ages out: wait past one whole TTL, not up to it.
   let seen = null;
   await until(() => `quota rows (last: ${JSON.stringify(seen)})`, async () => {
     const rows = (await call("follow.inbox-list", {})).rows.filter(r => r.quota);
     seen = rows.map(r => ({ title: r.workspaceTitle, quota: r.quota, needs: r.needs?.reasons.map(x => x.reason) ?? null }));
     return rows.length === 2 && rows.some(r => r.quota.resetsAt) && rows.every(r => !r.needs);
-  }, { tries: 120, every: 500 });
+  }, { tries: 200, every: 500 });
   log(`quota-wait rows: ${JSON.stringify(seen)}`);
   await inboxTicks(null, 1);
   const park = async (page, vp) => { page.keepPointer = true; await page.mouse.move(Math.round(vp.width / 2), 6); await page.waitForTimeout(500); };

@@ -49,6 +49,7 @@ async function prsSendFixShots({ shoot }) {
       results.push({ shot: `prs-send-fix-pane-1440-${theme}`, pane, ok: pane >= 1 && !(await overflow(page)) });
     });
   }
+  // One-shot: the click sends the fix, so a w2000 copy re-running the drive finds no Send fix button (noWide).
   await shoot("prs-send-fix-sent-1440-light", { width: 1440, height: 900 }, "light", async page => {
     await open(page, { width: 1440, height: 900 });
     const button = visible(row(page).getByRole("button", { name: /^Send fix/ }));
@@ -59,7 +60,7 @@ async function prsSendFixShots({ shoot }) {
     }
     const sent = /on the way to|Fix sent to its agent/.test(text);
     results.push({ shot: "prs-send-fix-sent-1440-light", sent, ok: sent && !(await overflow(page)) });
-  });
+  }, { noWide: true });
   await fs.writeFile(join(out, "prs-send-fix.json"), JSON.stringify(results, null, 2));
   const bad = results.filter(r => !r.ok);
   if (bad.length && !argv.includes("--before")) fail(`prs-send-fix: ${JSON.stringify(bad)}`);
